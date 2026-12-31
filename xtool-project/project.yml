@@ -1,0 +1,23 @@
+name: TicketAssistant
+options:
+  bundleIdPrefix: com.fujita
+targets:
+  TicketAssistant:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Sources/TicketAssistant]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: 抢票助手
+        UILaunchStoryboardName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fujita.TicketAssistant
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: "NO"

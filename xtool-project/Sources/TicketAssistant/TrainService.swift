@@ -5,10 +5,16 @@ import Foundation
 /// 仅做查询与提醒，不做自动下单。
 enum TrainService {
     static func fetchTrains(from: String, to: String, date: Date) async throws -> [Train] {
-        guard let fc = Station.code(for: from), let tc = Station.code(for: to) else {
+        await StationStore.shared.refreshIfNeeded()
+        guard let fStation = StationStore.shared.resolve(from) else {
             throw NSError(domain: "TicketAssistant", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "站名不在常用列表，请在 12306 官方查询"])
+                          userInfo: [NSLocalizedDescriptionKey: "没找到出发站「\(from)」，检查站名或用拼音/简拼从联想里选"])
         }
+        guard let tStation = StationStore.shared.resolve(to) else {
+            throw NSError(domain: "TicketAssistant", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "没找到到达站「\(to)」，检查站名或用拼音/简拼从联想里选"])
+        }
+        let fc = fStation.code, tc = tStation.code
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
         let day = df.string(from: date)
@@ -35,7 +41,7 @@ enum TrainService {
             return parse(rows: rows, map: map)
         }
         throw NSError(domain: "TicketAssistant", code: 2,
-                      userInfo: [NSLocalizedDescriptionKey: "12306 接口未返回，请稍后重试或去官方页查询"])
+                      userInfo: [NSLocalizedDescriptionKey: "12306 余票接口未返回（\(fStation.name)→\(tStation.name) \(day)），可能是未到预售期或接口繁忙，稍后重试或去官方页查询"])
     }
 
     static func parse(rows: [String], map: [String: String]) -> [Train] {
@@ -58,8 +64,8 @@ enum TrainService {
         var c = URLComponents(string: "https://kyfw.12306.cn/otn/leftTicket/init")!
         c.queryItems = [
             .init(name: "linktypeid", value: "dc"),
-            .init(name: "fs", value: "\(from),\(Station.code(for: from) ?? "")"),
-            .init(name: "ts", value: "\(to),\(Station.code(for: to) ?? "")"),
+            .init(name: "fs", value: "\(StationStore.shared.resolve(from)?.name ?? from),\(Station.code(for: from) ?? "")"),
+            .init(name: "ts", value: "\(StationStore.shared.resolve(to)?.name ?? to),\(Station.code(for: to) ?? "")"),
             .init(name: "date", value: df.string(from: date)),
             .init(name: "flag", value: "N,N,Y"),
         ]

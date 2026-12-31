@@ -16,6 +16,43 @@ struct ContentView: View {
     }
 }
 
+
+// MARK: - 站名输入（全量站名联想：站名/拼音/简拼）
+struct StationField: View {
+    let label: String
+    @Binding var text: String
+    @ObservedObject private var stations = StationStore.shared
+    @FocusState private var focused: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(label)
+                Spacer()
+                TextField("站名或拼音，如 loudi", text: $text)
+                    .multilineTextAlignment(.trailing)
+                    .focused($focused)
+                    .autocorrectionDisabled()
+            }
+            if focused {
+                let hits = stations.suggestions(for: text)
+                    .filter { $0.name != Station.normalize(text) }
+                if !hits.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(hits) { st in
+                                Button(st.name) { text = st.name; focused = false }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .task { await stations.refreshIfNeeded() }
+    }
+}
+
 // MARK: - 查票
 struct SearchView: View {
     @EnvironmentObject var store: TaskStore
@@ -40,15 +77,18 @@ struct SearchView: View {
                 .listRowInsets(EdgeInsets())
 
                 Section {
-                    HStack {
-                        Text(mode == 0 ? "出发站" : "出发城市")
-                        Spacer()
-                        TextField("北京", text: $from).multilineTextAlignment(.trailing)
-                    }
-                    HStack {
-                        Text(mode == 0 ? "到达站" : "到达城市")
-                        Spacer()
-                        TextField("上海", text: $to).multilineTextAlignment(.trailing)
+                    if mode == 0 {
+                        StationField(label: "出发站", text: $from)
+                        StationField(label: "到达站", text: $to)
+                    } else {
+                        HStack {
+                            Text("出发城市"); Spacer()
+                            TextField("北京", text: $from).multilineTextAlignment(.trailing)
+                        }
+                        HStack {
+                            Text("到达城市"); Spacer()
+                            TextField("上海", text: $to).multilineTextAlignment(.trailing)
+                        }
                     }
                     DatePicker("日期", selection: $date, in: Date()..., displayedComponents: .date)
                     Button {
@@ -300,8 +340,8 @@ struct TaskEditView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("出发站", text: $task.from)
-                    TextField("到达站", text: $task.to)
+                    StationField(label: "出发站", text: $task.from)
+                    StationField(label: "到达站", text: $task.to)
                     DatePicker("乘车日期", selection: $task.date, displayedComponents: .date)
                     TextField("意向车次，如 G1，可留空", text: $task.trainNo)
                     DatePicker("开售时间", selection: $task.saleTime)

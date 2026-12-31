@@ -26,4 +26,3 @@ Apple 不允许第三方分发，本机也没有 Swift 工具链。因此无法�
 未签名 IPA 结构：`Payload/TicketAssistant.app/`（Mach-O arm64 可执行文件 + Info.plist + 资源），
 zip 后改后缀 .ipa。Info.plist 已备好并校验。
 
-<!-- build trigger 2026-12-31 -->

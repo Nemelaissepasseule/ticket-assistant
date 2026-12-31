@@ -133,6 +133,11 @@ struct Train: Identifiable {
     let arr: String
     let duration: String
     let seats: [(name: String, value: String)]
+    var trainNoInternal: String = ""
+    var fromStationNo: String = ""
+    var toStationNo: String = ""
+    var seatTypes: String = ""
+    var prices: [String: String] = [:]
     var id: String { no + dep }
 }
 

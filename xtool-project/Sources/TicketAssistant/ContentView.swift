@@ -128,6 +128,9 @@ struct SearchView: View {
     @State private var loading = false
     @State private var errorText: String?
     @State private var sheetTask: GrabTask?
+    @State private var student = false
+    @State private var onlyGD = false
+    @State private var onlyAvailable = false
 
     var body: some View {
         NavigationStack {
@@ -162,6 +165,14 @@ struct SearchView: View {
                     }
                 }
 
+                if mode == 0 {
+                    Section {
+                        Toggle("学生票", isOn: $student)
+                        Toggle("只看高铁/动车 (G/D)", isOn: $onlyGD)
+                        Toggle("只看有票", isOn: $onlyAvailable)
+                    }
+                }
+
                 Section {
                     Button {
                         Task { await search() }
@@ -188,7 +199,7 @@ struct SearchView: View {
                     Section { Text(errorText).foregroundStyle(.red) }
                 }
 
-                ForEach(trains) { train in
+                ForEach(filteredTrains) { train in
                     TrainRow(train: train) {
                         sheetTask = GrabTask(from: from, to: to, date: date, trainNo: train.no,
                                              saleTime: defaultSale(), seats: ["二等座"],
@@ -214,6 +225,13 @@ struct SearchView: View {
         }
     }
 
+    private var filteredTrains: [Train] {
+        trains.filter { t in
+            (!onlyGD || t.no.hasPrefix("G") || t.no.hasPrefix("D"))
+            && (!onlyAvailable || t.seats.contains { $0.value == "有" || Int($0.value) != nil })
+        }
+    }
+
     private func flightLink(_ name: String, _ url: String) -> some View {
         Button {
             open(URL(string: url)!)
@@ -228,7 +246,10 @@ struct SearchView: View {
         guard mode == 0 else { return }
         loading = true; errorText = nil
         do {
-            trains = try await TrainService.fetchTrains(from: from, to: to, date: date)
+            trains = try await TrainService.fetchTrains(from: from, to: to, date: date, student: student)
+            for i in trains.indices.prefix(20) {
+                trains[i].prices = await TrainService.fetchPrices(train: trains[i], date: date)
+            }
             if trains.isEmpty { errorText = "没有查到车次，换个日期或去官方页确认。" }
         } catch {
             trains = []
@@ -275,7 +296,7 @@ struct TrainRow: View {
                     Text(train.toName).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-            FlowChips(items: train.seats.map { "\($0.name) \(seatText($0.value))" },
+            FlowChips(items: train.seats.map { "\($0.name) \(seatText($0.value))" + (train.prices[$0.name].map { " ¥\($0)" } ?? "") },
                       colors: train.seats.map { seatColor($0.value) })
             HStack(spacing: 10) {
                 Button("设为抢票任务", action: makeTask)
@@ -355,7 +376,7 @@ struct TaskListView: View {
                     .padding(.vertical, 6)
                 }
                 Section {
-                    Text("任务保存在本机。开售到点强提醒并直达 12306 官方购票页。提交订单在官方页面完成，本工具不绕过验证码、不做自动下单机器人。")
+                    Text("任务保存在本机。开售到点自动查询余票、有票强提醒、自动打开 12306 官方购票页（已带出发/到达/日期）。提交订单由你在官方页面确认，本工具不绕过验证码、不自动提交订单。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -376,7 +397,24 @@ struct TaskListView: View {
                 for i in store.tasks.indices
                 where !store.tasks[i].alerted && store.tasks[i].saleTime <= t {
                     store.tasks[i].alerted = true
-                    Notifier.fire(task: store.tasks[i])
+                    let task = store.tasks[i]
+                    Notifier.fire(task: task)
+                    Task {
+                        // 开售自动查询：有票强提醒，并自动打开官方购票页（带出发/到达/日期预选）
+                        if let trains = try? await TrainService.fetchTrains(
+                            from: task.from, to: task.to, date: task.date),
+                           let hit = task.trainNo.isEmpty ? trains.first
+                               : trains.first(where: { $0.no == task.trainNo }),
+                           hit.seats.contains(where: { task.seats.contains($0.name)
+                               && ($0.value == "有" || Int($0.value) != nil) }) {
+                            Notifier.notify(title: "有票了",
+                                body: "\(task.from)→\(task.to) \(hit.no) 有票，正在打开 12306 官方购票页，确认提交即可")
+                        }
+                        await MainActor.run {
+                            UIApplication.shared.open(
+                                TrainService.officialURL(from: task.from, to: task.to, date: task.date))
+                        }
+                    }
                 }
             }
         }
@@ -547,7 +585,20 @@ struct MeView: View {
                     Text("打开 12306 官方登录页，你自己输入账号密码或扫码，凭据不经过本 App、不存储密码。登录后查询自动带登录态。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                Section("订单") {
+                    Button("我的订单（12306 官方）") {
+                        UIApplication.shared.open(TrainService.ordersURL)
+                    }
+                    Text("订单查询、退改签在 12306 官方页完成，登录后自动带账号。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Section("常用乘车人") {
+                    Button("同步 12306 账号乘车人") {
+                        Task {
+                            let names = await TrainService.fetchPassengers()
+                            if !names.isEmpty { store.passengers = names }
+                        }
+                    }
                     ForEach(store.passengers, id: \.self) { name in Text(name) }
                         .onDelete { store.passengers.remove(atOffsets: $0) }
                     HStack {

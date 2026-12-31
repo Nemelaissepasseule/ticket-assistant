@@ -4,7 +4,7 @@ import Foundation
 /// 借鉴开源项目 lovedaan/12306-helper 的接口探测思路（queryG 回退），
 /// 仅做查询与提醒，不做自动下单。
 enum TrainService {
-    static func fetchTrains(from: String, to: String, date: Date) async throws -> [Train] {
+    static func fetchTrains(from: String, to: String, date: Date, student: Bool = false) async throws -> [Train] {
         await StationStore.shared.refreshIfNeeded()
         guard let fStation = StationStore.shared.resolve(from) else {
             throw NSError(domain: "TicketAssistant", code: 1,
@@ -29,7 +29,7 @@ enum TrainService {
         for endpoint in ["queryG", "queryA", "queryZ"] {
             let url = URL(string: "https://kyfw.12306.cn/otn/leftTicket/\(endpoint)"
                 + "?leftTicketDTO.train_date=\(day)&leftTicketDTO.from_station=\(fc)"
-                + "&leftTicketDTO.to_station=\(tc)&purpose_codes=ADULT")!
+                + "&leftTicketDTO.to_station=\(tc)&purpose_codes=\(student ? "0X00" : "ADULT")")!
             var req = URLRequest(url: url)
             req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
                          forHTTPHeaderField: "User-Agent")
@@ -55,9 +55,55 @@ enum TrainService {
             let seats = seatIdx.compactMap { name, i -> (String, String)? in
                 a[i].isEmpty ? nil : (name, a[i])
             }
-            return Train(no: a[3], fromName: map[a[6]] ?? a[6], toName: map[a[7]] ?? a[7],
+            var t = Train(no: a[3], fromName: map[a[6]] ?? a[6], toName: map[a[7]] ?? a[7],
                          dep: a[8], arr: a[9], duration: a[10], seats: seats)
+            t.trainNoInternal = a[2]
+            if a.count > 35 { t.fromStationNo = a[16]; t.toStationNo = a[17]; t.seatTypes = a[35] }
+            return t
         }
+    }
+
+    /// 票价（官方 queryTicketPrice 接口）
+    static func fetchPrices(train: Train, date: Date) async -> [String: String] {
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        let url = URL(string: "https://kyfw.12306.cn/otn/leftTicket/queryTicketPrice"
+            + "?train_no=\(train.trainNoInternal)&from_station_no=\(train.fromStationNo)"
+            + "&to_station_no=\(train.toStationNo)&seat_types=\(train.seatTypes)"
+            + "&train_date=\(df.string(from: date))")!
+        var req = URLRequest(url: url)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                     forHTTPHeaderField: "User-Agent")
+        let cfg = URLSessionConfiguration.default; cfg.httpCookieStorage = .shared
+        guard let (data, _) = try? await URLSession(configuration: cfg).data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let payload = json["data"] as? [String: Any] else { return [:] }
+        let keyMap = ["A9": "商务座", "M": "一等座", "O": "二等座", "A6": "软卧",
+                      "A3": "硬卧", "A1": "硬座", "WZ": "无座"]
+        var out: [String: String] = [:]
+        for (k, name) in keyMap {
+            if let v = payload[k] as? String, !v.isEmpty { out[name] = v }
+        }
+        return out
+    }
+
+    /// 账号乘车人（需已登录官方账号；未登录返回空）
+    static func fetchPassengers() async -> [String] {
+        var req = URLRequest(url: URL(string: "https://kyfw.12306.cn/otn/passengers/query")!)
+        req.httpMethod = "POST"
+        req.httpBody = "pageIndex=1&pageSize=30".data(using: .utf8)
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                     forHTTPHeaderField: "User-Agent")
+        let cfg = URLSessionConfiguration.default; cfg.httpCookieStorage = .shared
+        guard let (data, _) = try? await URLSession(configuration: cfg).data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let payload = json["data"] as? [String: Any],
+              let list = payload["datas"] as? [[String: Any]] else { return [] }
+        return list.compactMap { $0["passenger_name"] as? String }
+    }
+
+    static var ordersURL: URL {
+        URL(string: "https://kyfw.12306.cn/otn/view/order.html")!
     }
 
     static func officialURL(from: String, to: String, date: Date) -> URL {

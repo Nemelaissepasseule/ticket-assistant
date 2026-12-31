@@ -17,39 +17,103 @@ struct ContentView: View {
 }
 
 
-// MARK: - 站名输入（全量站名联想：站名/拼音/简拼）
+// MARK: - 车站选择（点开搜索列表：全量站名，中文/拼音/简拼，热门+历史）
 struct StationField: View {
     let label: String
     @Binding var text: String
-    @ObservedObject private var stations = StationStore.shared
-    @FocusState private var focused: Bool
+    @State private var showPicker = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        Button { showPicker = true } label: {
             HStack {
-                Text(label)
+                Text(label).foregroundStyle(.primary)
                 Spacer()
-                TextField("站名或拼音，如 loudi", text: $text)
-                    .multilineTextAlignment(.trailing)
-                    .focused($focused)
-                    .autocorrectionDisabled()
+                Text(text.isEmpty ? "选择车站" : text)
+                    .foregroundStyle(text.isEmpty ? .secondary : .primary)
+                Image(systemName: "chevron.right")
+                    .font(.footnote).foregroundStyle(.tertiary)
             }
-            if focused {
-                let hits = stations.suggestions(for: text)
-                    .filter { $0.name != Station.normalize(text) }
-                if !hits.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(hits) { st in
-                                Button(st.name) { text = st.name; focused = false }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sheet(isPresented: $showPicker) {
+            StationPickerView(title: label) { picked in text = picked }
+        }
+    }
+}
+
+struct StationPickerView: View {
+    let title: String
+    let onPick: (String) -> Void
+    @Environment(\.dismiss) var dismiss
+    @ObservedObject private var stations = StationStore.shared
+    @State private var query = ""
+    @AppStorage("station-history") private var historyRaw = ""
+
+    private var history: [String] {
+        historyRaw.split(separator: ",").map(String.init).filter { !$0.isEmpty }
+    }
+    private var results: [Station] {
+        query.trimmingCharacters(in: .whitespaces).isEmpty
+            ? [] : stations.suggestions(for: query, limit: 50)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if query.isEmpty {
+                    if !history.isEmpty {
+                        Section("历史记录") {
+                            ForEach(history, id: \.self) { name in
+                                stationRow(name: name, sub: stations.resolve(name)?.pinyin ?? "")
                             }
                         }
                     }
+                    Section("热门车站") {
+                        ForEach(Station.common) { st in
+                            stationRow(name: st.name, sub: st.pinyin)
+                        }
+                    }
+                } else if results.isEmpty {
+                    ContentUnavailableView("没找到「\(query)」",
+                        systemImage: "magnifyingglass",
+                        description: Text("换个站名、拼音或简拼试试，如 loudi / ld。"))
+                } else {
+                    ForEach(results) { st in
+                        stationRow(name: st.name, sub: "\(st.pinyin) · \(st.abbr)")
+                    }
                 }
             }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "站名 / 拼音 / 简拼")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .task { await stations.refreshIfNeeded() }
         }
-        .task { await stations.refreshIfNeeded() }
+    }
+
+    private func stationRow(name: String, sub: String) -> some View {
+        Button {
+            var h = history.filter { $0 != name }
+            h.insert(name, at: 0)
+            historyRaw = h.prefix(10).joined(separator: ",")
+            onPick(name)
+            dismiss()
+        } label: {
+            HStack {
+                Text(name).foregroundStyle(.primary)
+                Spacer()
+                Text(sub).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -464,10 +528,25 @@ struct WatchView: View {
 // MARK: - 我的
 struct MeView: View {
     @EnvironmentObject var store: TaskStore
+    @ObservedObject private var login = Login12306.shared
     @State private var newName = ""
+    @State private var showLogin = false
     var body: some View {
         NavigationStack {
             List {
+                Section("12306 账号") {
+                    LabeledContent("登录状态",
+                        value: login.checking ? "检测中…" : login.loggedIn ? "已登录" : "未登录")
+                    if login.loggedIn {
+                        Button("退出登录", role: .destructive) {
+                            Task { await login.logout() }
+                        }
+                    } else {
+                        Button("登录 12306 账号") { showLogin = true }
+                    }
+                    Text("打开 12306 官方登录页，你自己输入账号密码或扫码，凭据不经过本 App、不存储密码。登录后查询自动带登录态。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Section("常用乘车人") {
                     ForEach(store.passengers, id: \.self) { name in Text(name) }
                         .onDelete { store.passengers.remove(atOffsets: $0) }
@@ -490,6 +569,10 @@ struct MeView: View {
                 }
             }
             .navigationTitle("我的")
+            .sheet(isPresented: $showLogin, onDismiss: {
+                Task { await login.refreshStatus() }
+            }) { Login12306Sheet() }
+            .task { await login.refreshStatus() }
         }
     }
 }

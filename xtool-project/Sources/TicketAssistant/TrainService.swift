@@ -18,7 +18,9 @@ enum TrainService {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
         let day = df.string(from: date)
-        let session = URLSession(configuration: .default)
+        let cfg = URLSessionConfiguration.default
+        cfg.httpCookieStorage = .shared // 带 12306 登录态（用户在官方页登录后同步）
+        let session = URLSession(configuration: cfg)
         // 先访问查询页拿到 Cookie，再调余票接口（与浏览器链路一致）
         var warm = URLRequest(url: URL(string: "https://kyfw.12306.cn/otn/leftTicket/init?linktypeid=dc")!)
         warm.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
